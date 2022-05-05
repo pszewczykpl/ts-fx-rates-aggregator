@@ -1,0 +1,20 @@
+{
+  "name": "ts-fx-rates-aggregator",
+  "version": "1.0.0",
+  "description": "Multi-provider FX & crypto rates aggregator with retries, ETag caching, circuit breaker, and HMAC webhooks",
+  "main": "dist/src/index.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/src/index.js",
+    "test": "tsc && node dist/tests/run.js"
+  },
+  "engines": {
+    "node": ">=16.14.0 <18.0.0"
+  },
+  "license": "MIT",
+  "author": "Piotr Szewczyk <pszewczykpl@gmail.com>",
+  "devDependencies": {
+    "@types/node": "^16.11.45",
+    "typescript": "4.7.4"
+  }
+}
