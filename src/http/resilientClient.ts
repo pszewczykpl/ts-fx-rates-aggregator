@@ -19,6 +19,13 @@ export interface HttpResponseData {
   fromCache: boolean;
 }
 
+interface CacheEntry {
+  body: string;
+  headers: Record<string, string>;
+  etag?: string;
+  expiresAt: number;
+}
+
 export class HttpClientError extends Error {
   public readonly statusCode?: number;
 
@@ -37,15 +44,23 @@ export class ResilientHttpClient {
   private readonly defaultTimeoutMs: number;
   private readonly defaultMaxRetries: number;
   private readonly defaultBaseDelayMs: number;
+  private readonly defaultCacheTtlMs: number;
+  private readonly cache = new Map<string, CacheEntry>();
 
   constructor(opts?: {
     timeoutMs?: number;
     maxRetries?: number;
     baseDelayMs?: number;
+    cacheTtlMs?: number;
   }) {
     this.defaultTimeoutMs = opts?.timeoutMs ?? 4000;
     this.defaultMaxRetries = opts?.maxRetries ?? 3;
     this.defaultBaseDelayMs = opts?.baseDelayMs ?? 50;
+    this.defaultCacheTtlMs = opts?.cacheTtlMs ?? 0;
+  }
+
+  public clearCache(): void {
+    this.cache.clear();
   }
 
   public async request(urlStr: string, opts: HttpRequestOptions = {}): Promise<HttpResponseData> {
@@ -53,16 +68,55 @@ export class ResilientHttpClient {
     const timeoutMs = opts.timeoutMs ?? this.defaultTimeoutMs;
     const maxRetries = opts.maxRetries ?? this.defaultMaxRetries;
     const baseDelayMs = opts.baseDelayMs ?? this.defaultBaseDelayMs;
+    const cacheTtlMs = opts.cacheTtlMs ?? this.defaultCacheTtlMs;
+
+    const now = Date.now();
+    const cached = method === "GET" ? this.cache.get(urlStr) : undefined;
+    if (cached && cached.expiresAt > now) {
+      return {
+        statusCode: 200,
+        headers: { ...cached.headers },
+        body: cached.body,
+        fromCache: true,
+      };
+    }
+
+    const reqHeaders: Record<string, string> = { ...(opts.headers ?? {}) };
+    if (method === "GET" && cached?.etag) {
+      reqHeaders["If-None-Match"] = cached.etag;
+    }
 
     let lastError: Error | null = null;
     for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
       try {
-        const res = await this.rawRequest(urlStr, method, opts.headers ?? {}, opts.body, timeoutMs);
+        const res = await this.rawRequest(urlStr, method, reqHeaders, opts.body, timeoutMs);
+
+        if (res.statusCode === 304 && cached) {
+          cached.expiresAt = Date.now() + cacheTtlMs;
+          return {
+            statusCode: 200,
+            headers: { ...cached.headers, ...res.headers },
+            body: cached.body,
+            fromCache: true,
+          };
+        }
+
         if (this.isRetryableStatus(res.statusCode) && attempt < maxRetries) {
-          const delay = this.computeBackoff(attempt, baseDelayMs);
+          const retryAfterMs = this.parseRetryAfterMs(res.headers["retry-after"]);
+          const delay = retryAfterMs ?? this.computeBackoff(attempt, baseDelayMs);
           await sleep(delay);
           continue;
         }
+
+        if (method === "GET" && res.statusCode === 200 && (cacheTtlMs > 0 || res.headers["etag"])) {
+          this.cache.set(urlStr, {
+            body: res.body,
+            headers: res.headers,
+            etag: res.headers["etag"],
+            expiresAt: Date.now() + cacheTtlMs,
+          });
+        }
+
         return {
           statusCode: res.statusCode,
           headers: res.headers,
@@ -83,6 +137,15 @@ export class ResilientHttpClient {
 
   private isRetryableStatus(status: number): boolean {
     return status === 429 || status === 502 || status === 503 || status === 504;
+  }
+
+  private parseRetryAfterMs(headerVal: string | undefined): number | null {
+    if (!headerVal) return null;
+    const secs = Number(headerVal);
+    if (!Number.isNaN(secs) && secs >= 0) {
+      return Math.min(secs * 1000, 2000);
+    }
+    return null;
   }
 
   private computeBackoff(attempt: number, baseDelayMs: number): number {
