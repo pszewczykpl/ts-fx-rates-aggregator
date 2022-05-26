@@ -51,7 +51,7 @@ export class RateAggregator {
 
     const sorted = quotes.map((item) => item.rate).sort((x, y) => x - y);
     const mid = Math.floor(sorted.length / 2);
-    const consensusRate = sorted[mid];
+    const consensusRate = sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 
     return {
       base: b,
