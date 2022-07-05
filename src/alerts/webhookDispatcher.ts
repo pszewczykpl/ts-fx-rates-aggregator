@@ -68,23 +68,31 @@ export class WebhookDispatcher {
     const timestamp = String(Math.floor(Date.now() / 1000));
     const signature = signWebhookPayload(rule.secret, timestamp, body);
 
-    const res = await this.client.request(rule.webhookUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Timestamp": timestamp,
-        "X-Signature-256": signature,
-      },
-      body,
-      maxRetries: 2,
-      baseDelayMs: 25,
-    });
+    let attempts = 0;
+    let statusCode = 0;
+    for (let i = 0; i < 3; i += 1) {
+      attempts += 1;
+      const res = await this.client.request(rule.webhookUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Timestamp": timestamp,
+          "X-Signature-256": signature,
+        },
+        body,
+        maxRetries: 0,
+      });
+      statusCode = res.statusCode;
+      if (statusCode >= 200 && statusCode < 300) {
+        break;
+      }
+    }
 
     return {
       ruleId: rule.id,
       webhookUrl: rule.webhookUrl,
-      statusCode: res.statusCode,
-      attempts: 1,
+      statusCode,
+      attempts,
       deliveredAt: new Date().toISOString(),
     };
   }
