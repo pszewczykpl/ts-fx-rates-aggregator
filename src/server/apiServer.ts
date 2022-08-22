@@ -71,7 +71,13 @@ export function createApiServer(deps: ApiServerDeps): http.Server {
 
       if (method === "POST" && pathname === "/alerts") {
         const raw = await readBody(req);
-        const rule = JSON.parse(raw) as AlertRule;
+        let rule: AlertRule;
+        try {
+          rule = JSON.parse(raw) as AlertRule;
+        } catch {
+          sendJson(res, 400, { error: "Malformed JSON payload" });
+          return;
+        }
         if (!rule.id || !rule.base || !rule.quote || !rule.webhookUrl || !rule.secret) {
           sendJson(res, 400, { error: "Missing required alert rule fields" });
           return;
